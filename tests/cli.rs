@@ -239,6 +239,61 @@ mod unix {
     }
 
     #[test]
+    fn naming_check_reports_each_rejected_name_and_its_location() {
+        let fixture = CargoFixture::new("exit 99");
+        let source = "fn example(msg: u8) {\n    let (x, _counter) = (msg, 1);\n}\n";
+        let path = fixture.directory.join("example.rs");
+        fs::write(&path, source).unwrap();
+
+        let output = fixture.command().args(["bclippy", "--check", "example.rs"]).output().unwrap();
+
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        let diagnostics = String::from_utf8(output.stderr).unwrap();
+        let naming_diagnostics: Vec<_> = diagnostics
+            .lines()
+            .filter(|line| line.ends_with("[bclippy::variable_names]"))
+            .collect();
+        let expected = [
+            ("example.rs:1:12:", "`msg`"),
+            ("example.rs:2:10:", "`x`"),
+            ("example.rs:2:13:", "`_counter`"),
+        ];
+        assert_eq!(naming_diagnostics.len(), expected.len(), "{diagnostics}");
+
+        for (diagnostic, (location, name)) in naming_diagnostics.iter().zip(expected) {
+            assert!(diagnostic.contains(location), "{diagnostic}");
+            assert!(diagnostic.contains(name), "{diagnostic}");
+        }
+
+        assert!(!diagnostics.contains("[bclippy::block_padding]"));
+
+        fs::write(path, "fn example(message: u8) {\n    let (index, counter) = (message, 1);\n}\n").unwrap();
+        assert!(fixture.command().args(["--check", "example.rs"]).status().unwrap().success());
+    }
+
+    #[test]
+    fn padding_fix_preserves_names_even_when_the_check_flags_them() {
+        let fixture = CargoFixture::new("exit 99");
+        let source = "fn example() {\n    let msg = 1;\n    consume(msg);\n}\n";
+        let expected = source.replace("    consume", "\n    consume");
+        let path = fixture.directory.join("example.rs");
+        fs::write(&path, source).unwrap();
+
+        let checked = fixture.command().args(["--check", "example.rs"]).output().unwrap();
+
+        assert_eq!(checked.status.code(), Some(1));
+        let diagnostics = String::from_utf8(checked.stderr).unwrap();
+        assert!(diagnostics.contains("[bclippy::block_padding]"));
+        assert!(diagnostics.contains("[bclippy::variable_names]"));
+
+        let fixed = fixture.command().args(["--fix", "example.rs"]).output().unwrap();
+
+        assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
+        assert_eq!(fs::read_to_string(path).unwrap(), expected);
+    }
+
+    #[test]
     fn padding_fix_then_check_succeeds_without_cargo() {
         let fixture = CargoFixture::new("exit 99");
         let source = "fn example() {\n    before();\n    while ready {\n        work();\n    }\n    after();\n}\n";

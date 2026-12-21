@@ -6,17 +6,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bclippy::NamingViolation;
 use bclippy::padding::{Padding, RustSource};
 
-/// Whether the padding command reports violations or writes their fixes.
+/// Whether the source command reports violations or writes padding fixes.
 pub(crate) enum FormatMode {
-    /// Reports missing padding and exits unsuccessfully when any is found.
+    /// Reports padding and naming violations and exits unsuccessfully when any are found.
     Check,
     /// Writes whitespace-only fixes after all selected sources have parsed.
     Fix,
 }
 
-/// Owns an explicit padding operation and its source-selection arguments.
+/// Owns a source operation and its file-selection arguments.
 pub(crate) struct FormatCommand {
     /// The requested operation, independent of upstream Clippy's options.
     mode: FormatMode,
@@ -45,7 +46,7 @@ impl FormatCommand {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     format!(
-                        "unknown padding option '{}'; provide Rust file/directory paths or use -- before a path",
+                        "unknown source option '{}'. Provide Rust file or directory paths, or use -- before a path",
                         argument.display()
                     ),
                 ));
@@ -61,7 +62,7 @@ impl FormatCommand {
         Ok(Self { mode, paths })
     }
 
-    /// Checks selected sources or writes fixes, returning zero only when they comply.
+    /// Checks selected sources or writes their padding fixes.
     ///
     /// Every source is parsed before the first write. Symlinks and common generated,
     /// dependency, build, and hidden directories are not traversed. Parse and filesystem
@@ -95,37 +96,60 @@ impl FormatCommand {
             })?;
 
             let padding = syntax.padded();
+            let naming_violations = match self.mode {
+                FormatMode::Check => syntax.naming_violations(),
+                FormatMode::Fix => Vec::new(),
+            };
 
-            if !padding.lines().is_empty() {
-                changes.push(PreparedFile { path, original, padding });
+            if !padding.lines().is_empty() || !naming_violations.is_empty() {
+                changes.push(PreparedFile {
+                    path,
+                    original,
+                    padding,
+                    naming_violations,
+                });
             }
         }
 
-        for change in &changes {
-            match self.mode {
-                FormatMode::Check => {
+        match self.mode {
+            FormatMode::Check => {
+                let mut files_needing_padding = 0;
+                let mut naming_violation_count = 0;
+
+                for change in &changes {
+                    files_needing_padding += usize::from(!change.padding.lines().is_empty());
+                    naming_violation_count += change.naming_violations.len();
+
                     for line in change.padding.lines() {
                         eprintln!(
                             "{}:{line}:1: incorrect blank-line padding around or inside a multiline block [bclippy::block_padding]",
                             change.path.display()
                         );
                     }
+
+                    for violation in &change.naming_violations {
+                        eprintln!(
+                            "{}:{}:{}: {} [bclippy::variable_names]",
+                            change.path.display(),
+                            violation.line,
+                            violation.column,
+                            violation.message
+                        );
+                    }
                 }
 
-                FormatMode::Fix => change.write()?,
-            }
-        }
-
-        match self.mode {
-            FormatMode::Check => {
                 eprintln!(
-                    "bclippy: checked {checked_count} Rust files; {} files need block padding",
-                    changes.len()
+                    "bclippy: checked {checked_count} Rust files. {files_needing_padding} need block padding. \
+                     Found {naming_violation_count} naming violations."
                 );
                 Ok(i32::from(!changes.is_empty()))
             }
 
             FormatMode::Fix => {
+                for change in &changes {
+                    change.write()?;
+                }
+
                 eprintln!("bclippy: checked {checked_count} Rust files; fixed {} files", changes.len());
                 Ok(0)
             }
@@ -133,7 +157,7 @@ impl FormatCommand {
     }
 }
 
-/// A parsed source replacement retained until every selected file has passed parsing.
+/// Source diagnostics and an optional padding fix retained until every selected file has parsed.
 struct PreparedFile {
     /// Canonical source path, deduplicated across overlapping selections.
     path: PathBuf,
@@ -141,6 +165,8 @@ struct PreparedFile {
     original: String,
     /// Whitespace-only replacement and diagnostic lines.
     padding: Padding,
+    /// Names flagged in check mode.
+    naming_violations: Vec<NamingViolation>,
 }
 
 impl PreparedFile {
