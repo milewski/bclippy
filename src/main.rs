@@ -47,7 +47,7 @@ fn run() -> io::Result<i32> {
                         cargo bclippy --fix [PATH ...]\n\
                         cargo bclippy [CARGO OPTIONS] [-- CLIPPY OPTIONS]\n\n\
                  Options:\n\
-                   --check       Report block padding errors without modifying files; exit 1 on violations\n\
+                   --check       Report padding and naming violations without writing files\n\
                    --fix         Fix missing or redundant blank-line padding\n\
                    -h, --help    Show this help\n\
                    -V, --version Show the bclippy version\n\n\

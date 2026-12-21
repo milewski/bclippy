@@ -11,9 +11,10 @@
   &nbsp; Stable Rust &nbsp;·&nbsp; One executable &nbsp;·&nbsp; Upstream Clippy
 </p>
 
-bclippy extends your Cargo and Clippy workflow with focused, automatically fixable
-source rules. It keeps using the Clippy installed for your selected Rust toolchain,
-so upstream improvements keep arriving with your Rust updates.
+bclippy extends your Cargo and Clippy workflow with source checks for padding
+and descriptive variable names. It keeps using the Clippy installed for your
+selected Rust toolchain, so upstream improvements keep arriving with your Rust
+updates.
 
 The block-padding rule gives multiline blocks the blank lines they need. `if`,
 `while`, `for`, `loop`, `match`, and other multiline block constructs are separated
@@ -38,15 +39,15 @@ This installs **one executable**, `cargo-bclippy`, available as `cargo bclippy`.
 ## Check it. Fix it.
 
 ```sh
-cargo bclippy --check                 # report incorrect padding; write nothing
+cargo bclippy --check                 # report padding and naming violations
 cargo bclippy --fix                   # insert missing or remove redundant padding
 cargo bclippy --check src tests       # select files or directories
 cargo bclippy --help
 ```
 
-`--check` exits with status **1** when any selected file violates the rule, so CI
-fails. `--fix` applies the same rule locally. These flags are mutually exclusive.
-Neither mode needs to compile your project.
+`--check` exits with status **1** when a selected file has a violation. `--fix`
+applies blank-line fixes. Use one mode per invocation. Both operate directly on
+source files.
 
 Ordinary invocations still run upstream Clippy:
 
@@ -54,7 +55,21 @@ Ordinary invocations still run upstream Clippy:
 cargo bclippy --workspace --all-targets -- -D warnings
 ```
 
-## What the first rule does
+## Descriptive variable names
+
+Use complete words that describe what a value represents, such as `message`,
+`index`, or `request_body`. Use Rust's field visibility to control access. The `_`
+wildcard is available when you intend to discard a value.
+
+`bclippy::variable_names` checks bindings in parameters, `let` statements,
+closures, loops, and match patterns, as well as named fields and static variables.
+It flags leading underscores, single-letter names, and known abbreviations in
+whole names or `snake_case` components, such as `_cache`, `i`, and `req_body`.
+A diagnostic points to the declaration. Rename it and its references together.
+The check uses source syntax and treats bare uppercase names in patterns as
+possible references to constants or unit variants.
+
+## Block padding
 
 ```rust
 fn process() {
@@ -187,13 +202,14 @@ fix is written. Invalid syntax and filesystem failures return an error.
 After installing a reviewed bclippy revision in your workflow:
 
 ```yaml
-- name: Check Rust block padding
+- name: Check Rust padding and variable names
   run: cargo bclippy --check
 ```
 
 Keep your Clippy checks alongside it. When checking formatting, account for the
 formatter order: `cargo fmt --check` alone rejects the inner padding that bclippy
-adds. Use `--fix` locally; the check command only reports file/line diagnostics.
+adds. Use `--fix` locally to apply padding fixes. `--check` reports diagnostics
+with file, line, and column numbers.
 
 ## Develop
 

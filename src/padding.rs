@@ -8,7 +8,9 @@ use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
-/// Parsed Rust source whose original bytes remain available for whitespace-only fixes.
+use crate::{NamingViolation, naming};
+
+/// Parsed Rust source for source-level diagnostics and whitespace-only fixes.
 pub struct RustSource<'source> {
     /// Original source, including comments, literal contents, and line endings.
     source: &'source str,
@@ -41,6 +43,25 @@ impl<'source> RustSource<'source> {
             syntax,
             syntax_offset,
         })
+    }
+
+    /// Reports unclear names of bindings, statics, and named fields in source order.
+    ///
+    /// Flags single-letter names, leading underscores, and known abbreviations.
+    /// # Examples
+    /// ```
+    /// use bclippy::padding::RustSource;
+    ///
+    /// let source = RustSource::parse("fn record(msg: String) {}")?;
+    /// assert_eq!(source.naming_violations().len(), 1);
+    ///
+    /// let source = RustSource::parse("fn record(message: String) {}")?;
+    /// assert_eq!(source.naming_violations(), []);
+    /// # Ok::<(), syn::Error>(())
+    /// ```
+    #[must_use]
+    pub fn naming_violations(&self) -> Vec<NamingViolation> {
+        naming::check(&self.syntax)
     }
 
     /// Normalizes empty lines around multiline constructs and inside executable blocks.
